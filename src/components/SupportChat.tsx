@@ -49,43 +49,32 @@ export function SupportChat({
   const [messages, setMessages] = useState<SupportMessageWithAttachment[]>([]);
   const [draft, setDraft] = useState('');
   const [file, setFile] = useState<File | null>(null);
-
   const [notificationsEnabled, setNotificationsEnabled] = useState(
     typeof window !== 'undefined' &&
       'Notification' in window &&
       Notification.permission === 'granted'
   );
-
   const [isBusy, setIsBusy] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
-
   const [supportOnline, setSupportOnline] = useState(false);
   const [supportTyping, setSupportTyping] = useState(false);
 
   const fileRef = useRef<HTMLInputElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
-
   const notificationRequestRef = useRef(false);
   const liveChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
-
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const remoteTypingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
   const typingActiveRef = useRef(false);
 
   const publishTyping = (isTyping: boolean) => {
     const channel = liveChannelRef.current;
-
     if (!channel) return;
-
     void channel.send({
       type: 'broadcast',
       event: 'typing',
-      payload: {
-        role: 'customer',
-        isTyping,
-      },
+      payload: { role: 'customer', isTyping },
     });
   };
 
@@ -94,7 +83,6 @@ export function SupportChat({
       clearTimeout(typingTimeoutRef.current);
       typingTimeoutRef.current = null;
     }
-
     if (typingActiveRef.current) {
       typingActiveRef.current = false;
       publishTyping(false);
@@ -103,7 +91,6 @@ export function SupportChat({
 
   const handleDraftChange = (value: string) => {
     setDraft(value);
-
     if (!liveChannelRef.current) return;
 
     if (value.trim() && !typingActiveRef.current) {
@@ -111,9 +98,7 @@ export function SupportChat({
       publishTyping(true);
     }
 
-    if (typingTimeoutRef.current) {
-      clearTimeout(typingTimeoutRef.current);
-    }
+    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
 
     if (!value.trim()) {
       stopTyping();
@@ -137,7 +122,9 @@ export function SupportChat({
       return;
     }
 
-    if (Notification.permission === 'denied') return;
+    if (Notification.permission === 'denied') {
+      return;
+    }
 
     notificationRequestRef.current = true;
 
@@ -154,9 +141,7 @@ export function SupportChat({
   const loadMessages = async (convId: string) => {
     const { data, error: msgError } = await supabase.rpc(
       'my_support_messages',
-      {
-        p_conversation_id: convId,
-      }
+      { p_conversation_id: convId }
     );
 
     if (msgError) {
@@ -214,58 +199,51 @@ export function SupportChat({
 
   useEffect(() => {
     if (!userId) return;
-
     void loadConversation();
   }, [userId, loadConversation]);
 
-  // REAL-TIME CHAT, TYPING INDICATORS AND ONLINE PRESENCE
   useEffect(() => {
     if (!conversationId) return;
-
     setSupportOnline(false);
     setSupportTyping(false);
 
     const channel = supabase
       .channel(`support-live-${conversationId}`, {
-        config: {
-          presence: {
-            key: `customer:${userId}`,
-          },
-        },
+        config: { presence: { key: `customer:${userId}` } },
       })
-      .on('presence', { event: 'sync' }, () => {
-        const presence = channel.presenceState() as Record<
-          string,
-          Array<{ role?: string }>
-        >;
-
-        const participants = Object.values(presence).flat();
-
-        setSupportOnline(
-          participants.some(
-            (participant) => participant.role === 'admin'
-          )
-        );
-      })
-      .on('broadcast', { event: 'typing' }, ({ payload }) => {
-        if (payload?.role !== 'admin') return;
-
-        const isTyping = Boolean(payload.isTyping);
-
-        setSupportTyping(isTyping);
-
-        if (remoteTypingTimeoutRef.current) {
-          clearTimeout(remoteTypingTimeoutRef.current);
-          remoteTypingTimeoutRef.current = null;
+      .on(
+        'presence',
+        { event: 'sync' },
+        () => {
+          const presence = channel.presenceState() as Record<
+            string,
+            Array<{ role?: string }>
+          >;
+          const participants = Object.values(presence).flat();
+          setSupportOnline(participants.some((participant) => participant.role === 'admin'));
         }
+      )
+      .on(
+        'broadcast',
+        { event: 'typing' },
+        ({ payload }) => {
+          if (payload?.role !== 'admin') return;
+          const isTyping = Boolean(payload.isTyping);
+          setSupportTyping(isTyping);
 
-        if (isTyping) {
-          remoteTypingTimeoutRef.current = setTimeout(
-            () => setSupportTyping(false),
-            2600
-          );
+          if (remoteTypingTimeoutRef.current) {
+            clearTimeout(remoteTypingTimeoutRef.current);
+            remoteTypingTimeoutRef.current = null;
+          }
+
+          if (isTyping) {
+            remoteTypingTimeoutRef.current = setTimeout(
+              () => setSupportTyping(false),
+              2600
+            );
+          }
         }
-      })
+      )
       .on(
         'postgres_changes',
         {
@@ -276,7 +254,6 @@ export function SupportChat({
         },
         async (payload) => {
           const newMsg = payload.new as SupportMessageWithAttachment;
-
           const [enriched] = await addSupportAttachmentUrls([newMsg]);
 
           setMessages((prev) =>
@@ -309,45 +286,34 @@ export function SupportChat({
             role: 'customer',
             online_at: new Date().toISOString(),
           });
-
           liveChannelRef.current = channel;
         }
       });
 
     return () => {
       stopTyping();
-
       liveChannelRef.current = null;
-
       if (remoteTypingTimeoutRef.current) {
         clearTimeout(remoteTypingTimeoutRef.current);
         remoteTypingTimeoutRef.current = null;
       }
-
       void supabase.removeChannel(channel);
     };
   }, [conversationId, userId]);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({
-      behavior: 'smooth',
-    });
-  }, [messages, supportTyping]);
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages]);
 
-  const handleSend = async (
-    event: React.FormEvent<HTMLFormElement>
-  ) => {
+  const handleSend = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
     const trimmed = draft.trim();
 
-    if ((!trimmed && !file) || !conversationId || isBusy) {
-      return;
-    }
+    if ((!trimmed && !file) || !conversationId || isBusy) return;
 
     setIsBusy(true);
     setError('');
-
     stopTyping();
 
     let attachmentPath: string | null = null;
@@ -378,9 +344,7 @@ export function SupportChat({
       ]);
 
       setMessages((prev) =>
-        prev.some((m) => m.id === sent.id)
-          ? prev
-          : [...prev, sent]
+        prev.some((m) => m.id === sent.id) ? prev : [...prev, sent]
       );
 
       setDraft('');
@@ -391,7 +355,6 @@ export function SupportChat({
       }
 
       void loadMeta(conversationId);
-
     } catch (sendError) {
       setError(
         sendError instanceof Error
@@ -432,39 +395,17 @@ export function SupportChat({
     >
       <div className="support-greeting">
         <Headphones size={20} />
-        <h2>
-          Hey, {displayName}, how may we help you today?
-        </h2>
+        <h2>Hey, {displayName}, how may we help you today?</h2>
       </div>
 
       <div className="section-heading">
         <span
           aria-live="polite"
-          style={{
-            fontSize: 12,
-            color: supportOnline ? '#16834A' : '#777',
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 6,
-          }}
+          style={{ fontSize: 12, color: supportOnline ? '#16834A' : '#777', display: 'inline-flex', alignItems: 'center', gap: 6 }}
         >
-          <span
-            style={{
-              width: 7,
-              height: 7,
-              borderRadius: '50%',
-              background: supportOnline ? '#22A06B' : '#999',
-              display: 'inline-block',
-            }}
-          />
-
-          {supportTyping
-            ? 'Support is typing…'
-            : supportOnline
-              ? 'Support is online'
-              : 'Support is offline'}
+          <span style={{ width: 7, height: 7, borderRadius: '50%', background: supportOnline ? '#22A06B' : '#999', display: 'inline-block' }} />
+          {supportTyping ? 'Support is typing…' : supportOnline ? 'Support is online' : 'Support is offline'}
         </span>
-
         {meta && (
           <span
             className={`status-badge ${
@@ -543,16 +484,11 @@ export function SupportChat({
             <div
               className="support-msg theirs"
               aria-live="polite"
-              style={{
-                fontSize: 12,
-                opacity: 0.75,
-                padding: '4px 10px',
-              }}
+              style={{ fontSize: 12, opacity: 0.75, padding: '4px 10px' }}
             >
               Support is typing…
             </div>
           )}
-
           <div ref={bottomRef} />
         </div>
 
@@ -567,9 +503,7 @@ export function SupportChat({
           <div className="support-file-preview">
             <Paperclip size={15} />
             {file.name}
-            <span>
-              {(file.size / 1024 / 1024).toFixed(2)} MB
-            </span>
+            <span>{(file.size / 1024 / 1024).toFixed(2)} MB</span>
 
             <button
               type="button"
@@ -581,10 +515,7 @@ export function SupportChat({
           </div>
         )}
 
-        <form
-          className="support-chat-input-row"
-          onSubmit={handleSend}
-        >
+        <form className="support-chat-input-row" onSubmit={handleSend}>
           <input
             ref={fileRef}
             type="file"
@@ -608,9 +539,7 @@ export function SupportChat({
           <input
             type="text"
             value={draft}
-            onChange={(event) =>
-              handleDraftChange(event.target.value)
-            }
+            onChange={(event) => handleDraftChange(event.target.value)}
             placeholder={
               meta?.status === 'resolved'
                 ? 'This conversation is resolved'
@@ -641,9 +570,7 @@ export function SupportChat({
           {MAX_SUPPORT_ATTACHMENT_BYTES / 1024 / 1024} MB
         </p>
 
-        {error && (
-          <p className="support-chat-error">{error}</p>
-        )}
+        {error && <p className="support-chat-error">{error}</p>}
       </div>
     </section>
   );

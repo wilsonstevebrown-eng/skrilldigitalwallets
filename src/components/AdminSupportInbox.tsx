@@ -31,7 +31,53 @@ export function AdminSupportInbox({ adminId }: { adminId: string }) {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [error, setError] = useState('');
+  const [customerOnline, setCustomerOnline] = useState(false);
+  const [customerTyping, setCustomerTyping] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const liveChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
+  const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const remoteTypingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const typingActiveRef = useRef(false);
+
+  const publishTyping = (isTyping: boolean) => {
+    const channel = liveChannelRef.current;
+    if (!channel) return;
+    void channel.send({
+      type: 'broadcast',
+      event: 'typing',
+      payload: { role: 'admin', isTyping },
+    });
+  };
+
+  const stopTyping = () => {
+    if (typingTimeoutRef.current) {
+      clearTimeout(typingTimeoutRef.current);
+      typingTimeoutRef.current = null;
+    }
+    if (typingActiveRef.current) {
+      typingActiveRef.current = false;
+      publishTyping(false);
+    }
+  };
+
+  const handleDraftChange = (value: string) => {
+    setDraft(value);
+    if (!liveChannelRef.current) return;
+
+    if (value.trim() && !typingActiveRef.current) {
+      typingActiveRef.current = true;
+      publishTyping(true);
+    }
+
+    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+
+    if (!value.trim()) {
+      stopTyping();
+      return;
+    }
+
+    typingTimeoutRef.current = setTimeout(stopTyping, 1600);
+  };
 
   const loadConversations = useCallback(async () => {
     const { data, error: rpcError } = await supabase.rpc('admin_list_support_conversations');
@@ -63,22 +109,93 @@ export function AdminSupportInbox({ adminId }: { adminId: string }) {
     void loadConversations();
   };
 
-  // Realtime: listen for new messages in the selected conversation
+  // Shared per-conversation channel: database messages, typing broadcasts and online presence.
   useEffect(() => {
     if (!selectedId) return;
-    const channel = supabase.channel(`admin-support-msgs-${selectedId}`)
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'support_messages', filter: `conversation_id=eq.${selectedId}` }, async (payload) => {
-        const newMsg = payload.new as SupportMessage;
-        const [enriched] = await addSupportAttachmentUrls([newMsg]);
-        setMessages((prev) => prev.some((m) => m.id === enriched.id) ? prev : [...prev, enriched]);
-        if (newMsg.sender_role === 'customer') {
-          void supabase.rpc('mark_conversation_read', { p_conversation_id: selectedId, p_as_role: 'admin' });
-          void loadConversations();
-        }
+    setCustomerOnline(false);
+    setCustomerTyping(false);
+
+    const channel = supabase
+      .channel(`support-live-${selectedId}`, {
+        config: { presence: { key: `admin:${adminId}` } },
       })
-      .subscribe();
-    return () => { void supabase.removeChannel(channel); };
-  }, [selectedId]);
+      .on(
+        'presence',
+        { event: 'sync' },
+        () => {
+          const presence = channel.presenceState() as Record<
+            string,
+            Array<{ role?: string }>
+          >;
+          const participants = Object.values(presence).flat();
+          setCustomerOnline(participants.some((participant) => participant.role === 'customer'));
+        }
+      )
+      .on(
+        'broadcast',
+        { event: 'typing' },
+        ({ payload }) => {
+          if (payload?.role !== 'customer') return;
+          const isTyping = Boolean(payload.isTyping);
+          setCustomerTyping(isTyping);
+
+          if (remoteTypingTimeoutRef.current) {
+            clearTimeout(remoteTypingTimeoutRef.current);
+            remoteTypingTimeoutRef.current = null;
+          }
+
+          if (isTyping) {
+            remoteTypingTimeoutRef.current = setTimeout(
+              () => setCustomerTyping(false),
+              2600
+            );
+          }
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'support_messages',
+          filter: `conversation_id=eq.${selectedId}`,
+        },
+        async (payload) => {
+          const newMsg = payload.new as SupportMessage;
+          const [enriched] = await addSupportAttachmentUrls([newMsg]);
+          setMessages((prev) =>
+            prev.some((m) => m.id === enriched.id) ? prev : [...prev, enriched]
+          );
+          if (newMsg.sender_role === 'customer') {
+            void supabase.rpc('mark_conversation_read', {
+              p_conversation_id: selectedId,
+              p_as_role: 'admin',
+            });
+            void loadConversations();
+          }
+        }
+      )
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          void channel.track({
+            user_id: adminId,
+            role: 'admin',
+            online_at: new Date().toISOString(),
+          });
+          liveChannelRef.current = channel;
+        }
+      });
+
+    return () => {
+      stopTyping();
+      liveChannelRef.current = null;
+      if (remoteTypingTimeoutRef.current) {
+        clearTimeout(remoteTypingTimeoutRef.current);
+        remoteTypingTimeoutRef.current = null;
+      }
+      void supabase.removeChannel(channel);
+    };
+  }, [selectedId, adminId]);
 
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
 
@@ -99,6 +216,7 @@ const handleSend = async (event: React.FormEvent<HTMLFormElement>) => {
 
   setIsBusy(true);
   setError('');
+  stopTyping();
 
   try {
     const attachmentPath = file
@@ -257,6 +375,12 @@ const handleSend = async (event: React.FormEvent<HTMLFormElement>) => {
                 <div className="support-inbox-header-info">
                   <strong>{selected.customer_name}</strong>
                   <small>{selected.customer_account_id} · {selected.customer_email}</small>
+                  <small
+                    aria-live="polite"
+                    style={{ display: 'block', marginTop: 4, color: customerOnline ? '#16834A' : '#777' }}
+                  >
+                    {customerTyping ? 'Customer is typing…' : customerOnline ? 'Customer is online' : 'Customer is offline'}
+                  </small>
                 </div>
                 <div className="support-inbox-header-actions">
                   <span className={`status-badge ${selected.status === 'resolved' ? 'completed' : selected.status === 'waiting_for_customer' ? 'pending' : 'open'}`}>{formatStatus(selected.status)}</span>
@@ -293,6 +417,15 @@ const handleSend = async (event: React.FormEvent<HTMLFormElement>) => {
                     </div>
                   );
                 })}
+                {customerTyping && (
+                  <div
+                    className="support-msg theirs"
+                    aria-live="polite"
+                    style={{ fontSize: 12, opacity: 0.75, padding: '4px 10px' }}
+                  >
+                    Customer is typing…
+                  </div>
+                )}
                 <div ref={bottomRef} />
               </div>
 
@@ -310,7 +443,7 @@ const handleSend = async (event: React.FormEvent<HTMLFormElement>) => {
                 <input
                   type="text"
                   value={draft}
-                  onChange={(event) => setDraft(event.target.value)}
+                  onChange={(event) => handleDraftChange(event.target.value)}
                   placeholder={selected.status === 'resolved' ? 'This conversation is resolved' : 'Type your reply…'}
                   disabled={isBusy || selected.status === 'resolved'}
                 />
