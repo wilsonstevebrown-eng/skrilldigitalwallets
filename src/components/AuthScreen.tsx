@@ -83,8 +83,6 @@ if (mode === 'signup') {
   setMessage(signupMessage);
 
 } else if (mode === 'login') {
-;
-      } else if (mode === 'login') {
         const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
         if (error) throw error;
       } else if (mode === 'reset-request') {
