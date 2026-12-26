@@ -6,7 +6,10 @@ import {
   addSupportAttachmentUrls, MAX_SUPPORT_ATTACHMENT_BYTES, SUPPORT_ATTACHMENT_ACCEPT,
   uploadSupportAttachment, validateSupportAttachment, type SupportMessageWithAttachment,
 } from '@/lib/supportAttachments';
-import { enableSupportNotifications } from '@/lib/supportNotifications';
+import {
+  enableSupportNotifications,
+  SUPPORT_NOTIFICATION_EVENT,
+} from '@/lib/supportNotifications';
 
 type StatusFilter = 'all' | 'open' | 'waiting_for_customer' | 'resolved';
 
@@ -22,7 +25,11 @@ export function AdminSupportInbox({ adminId }: { adminId: string }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [messages, setMessages] = useState<SupportMessageWithAttachment[]>([]);
   const [file, setFile] = useState<File | null>(null);
-  const [notificationsEnabled, setNotificationsEnabled] = useState(typeof Notification !== 'undefined' && Notification.permission === 'granted');
+  const [notificationsEnabled, setNotificationsEnabled] = useState(
+    typeof window !== 'undefined' &&
+      'Notification' in window &&
+      Notification.permission === 'granted'
+  );
   const fileRef = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState('');
   const [isBusy, setIsBusy] = useState(false);
@@ -33,11 +40,16 @@ export function AdminSupportInbox({ adminId }: { adminId: string }) {
   const [error, setError] = useState('');
   const [customerOnline, setCustomerOnline] = useState(false);
   const [customerTyping, setCustomerTyping] = useState(false);
+  const [notificationToast, setNotificationToast] = useState<{
+    title: string;
+    body: string;
+  } | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const liveChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const remoteTypingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const typingActiveRef = useRef(false);
+  const toastTimerRef = useRef<number | null>(null);
 
   const publishTyping = (isTyping: boolean) => {
     const channel = liveChannelRef.current;
@@ -87,6 +99,49 @@ export function AdminSupportInbox({ adminId }: { adminId: string }) {
   }, []);
 
   useEffect(() => { void loadConversations(); }, [loadConversations]);
+
+  // Show an in-app banner whenever the support notification service receives a message.
+  useEffect(() => {
+    const handleSupportNotification = (event: Event) => {
+      const detail = (event as CustomEvent<{
+        title?: string;
+        body?: string;
+      }>).detail;
+
+      if (!detail) return;
+
+      setNotificationToast({
+        title: detail.title || 'New support message',
+        body: detail.body || 'You have received a new support message.',
+      });
+
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+
+      toastTimerRef.current = window.setTimeout(() => {
+        setNotificationToast(null);
+        toastTimerRef.current = null;
+      }, 7000);
+    };
+
+    window.addEventListener(
+      SUPPORT_NOTIFICATION_EVENT,
+      handleSupportNotification
+    );
+
+    return () => {
+      window.removeEventListener(
+        SUPPORT_NOTIFICATION_EVENT,
+        handleSupportNotification
+      );
+
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Realtime: refresh conversation list when any conversation or message changes
   useEffect(() => {
@@ -310,11 +365,56 @@ const handleSend = async (event: React.FormEvent<HTMLFormElement>) => {
 
   return (
     <section className="admin-section admin-support-section">
+      {notificationToast && (
+        <div
+          role="alert"
+          aria-live="assertive"
+          style={{
+            position: 'sticky',
+            top: 10,
+            zIndex: 1000,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 12,
+            padding: 16,
+            marginBottom: 12,
+            borderRadius: 12,
+            background: '#24134f',
+            color: '#ffffff',
+            boxShadow: '0 8px 24px rgba(0,0,0,0.2)',
+          }}
+        >
+          <Bell size={22} />
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <strong>{notificationToast.title}</strong>
+            <p style={{ margin: '4px 0 0', fontSize: 13 }}>
+              {notificationToast.body}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setNotificationToast(null)}
+            aria-label="Dismiss notification"
+            style={{ color: 'inherit', background: 'transparent', border: 0, cursor: 'pointer' }}
+          >
+            <X size={18} />
+          </button>
+        </div>
+      )}
+
       <div className="section-heading">
         <h2><Headphones size={20} /> Support Inbox <span className="support-conversation-count">{conversations.length} customer conversations</span></h2>
         {totalUnread > 0 && <span className="tab-badge">{totalUnread}</span>}
-        <button type="button" className="support-notify-btn" onClick={async () => setNotificationsEnabled(await enableSupportNotifications())}>
-          <Bell size={14} /> {notificationsEnabled ? 'Notifications enabled' : 'Enable notifications'}
+        <button
+          type="button"
+          className="support-notify-btn"
+          onClick={async () => {
+            const enabled = await enableSupportNotifications();
+            setNotificationsEnabled(enabled);
+          }}
+        >
+          <Bell size={14} />
+          {notificationsEnabled ? 'Desktop notifications enabled' : 'Enable desktop notifications'}
         </button>
       </div>
 
