@@ -89,34 +89,84 @@ export function AdminSupportInbox({ adminId }: { adminId: string }) {
     void loadMessages(convId);
   };
 
-  const handleSend = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const trimmed = draft.trim();
-    if ((!trimmed && !file) || !selectedId || isBusy) return;
-    setIsBusy(true);
-    setError('');
-    try {
-      const attachmentPath = file ? await uploadSupportAttachment(file, selectedId) : null;
-      const { data, error: sendError } = await supabase.rpc('send_support_message', {
+  
+const handleSend = async (event: React.FormEvent<HTMLFormElement>) => {
+  event.preventDefault();
+
+  const trimmed = draft.trim();
+
+  if ((!trimmed && !file) || !selectedId || isBusy) return;
+
+  setIsBusy(true);
+  setError('');
+
+  try {
+    const attachmentPath = file
+      ? await uploadSupportAttachment(file, selectedId)
+      : null;
+
+    const { data, error: sendError } = await supabase.rpc(
+      'send_support_message',
+      {
         p_conversation_id: selectedId,
         p_body: trimmed || (file ? `Attachment: ${file.name}` : ''),
         p_attachment_path: attachmentPath,
         p_attachment_name: file?.name ?? null,
         p_attachment_mime_type: file?.type ?? null,
-      });
-      if (sendError) throw sendError;
-      const [sent] = await addSupportAttachmentUrls([data as SupportMessageWithAttachment]);
-      setMessages((prev) => prev.some((m) => m.id === sent.id) ? prev : [...prev, sent]);
-      setDraft('');
-      setFile(null);
-      if (fileRef.current) fileRef.current.value = '';
-      void loadConversations();
-    } catch (sendError) {
-      setError(sendError instanceof Error ? sendError.message : 'Could not send your reply.');
-    } finally {
-      setIsBusy(false);
+      }
+    );
+
+    if (sendError) throw sendError;
+
+    const [sent] = await addSupportAttachmentUrls([
+      data as SupportMessageWithAttachment
+    ]);
+
+    setMessages((prev) =>
+      prev.some((m) => m.id === sent.id)
+        ? prev
+        : [...prev, sent]
+    );
+
+    // Send customer email notification
+    const { error: notificationError } =
+      await supabase.functions.invoke(
+        'send-notification',
+        {
+          body: {
+            type: 'support_reply',
+            messageId: sent.id,
+          },
+        }
+      );
+
+    if (notificationError) {
+      console.error('Email notification failed:', notificationError);
+      setError(
+        'Your reply was saved, but the customer email notification failed.'
+      );
     }
-  };
+
+    setDraft('');
+    setFile(null);
+
+    if (fileRef.current) {
+      fileRef.current.value = '';
+    }
+
+    void loadConversations();
+
+  } catch (sendError) {
+    setError(
+      sendError instanceof Error
+        ? sendError.message
+        : 'Could not send your reply.'
+    );
+  } finally {
+    setIsBusy(false);
+  }
+};
+
 
   const handleAssign = async (convId: string) => {
     const { error: assignError } = await supabase.rpc('admin_assign_conversation', { p_conversation_id: convId });
