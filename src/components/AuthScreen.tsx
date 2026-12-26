@@ -37,15 +37,53 @@ export function AuthScreen({ initialMode, onModeChange }: { initialMode: AuthMod
     setIsBusy(true);
 
     try {
-      if (mode === 'signup') {
-        const { error } = await supabase.auth.signUp({
-          email: email.trim(),
-          password,
-          options: { data: { display_name: displayName.trim() } },
-        });
-        if (error) throw error;
-        setMessage('Your account is ready. You can now sign in.');
-        changeMode('login');
+      
+if (mode === 'signup') {
+  const { data, error } = await supabase.auth.signUp({
+    email: email.trim(),
+    password,
+    options: {
+      data: {
+        display_name: displayName.trim()
+      }
+    },
+  });
+
+  if (error) throw error;
+
+  let signupMessage = 'Your account has been created.';
+
+  if (data.session) {
+    const { error: notificationError } =
+      await supabase.functions.invoke(
+        'send-notification',
+        {
+          body: { type: 'welcome' },
+        }
+      );
+
+    if (notificationError) {
+      console.error(
+        'Welcome email failed:',
+        notificationError
+      );
+
+      signupMessage =
+        'Account created successfully, but the welcome email could not be sent.';
+    } else {
+      signupMessage =
+        'Welcome to Skrill Digital Wallet! Your welcome email has been sent.';
+    }
+  } else {
+    signupMessage =
+      'Account created. Please check your email to complete verification.';
+  }
+
+  changeMode('login');
+  setMessage(signupMessage);
+
+} else if (mode === 'login') {
+;
       } else if (mode === 'login') {
         const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
         if (error) throw error;
