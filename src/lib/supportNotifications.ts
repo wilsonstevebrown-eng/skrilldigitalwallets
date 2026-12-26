@@ -1,5 +1,5 @@
 
-const NOTIFICATION_TAG_PREFIX = 'digital-wallet-support-';
+const NOTIFICATION_TAG_PREFIX = 'skrilldigital-wallet-support-';
 
 export async function enableSupportNotifications(): Promise<boolean> {
   if (typeof window === 'undefined' || !('Notification' in window)) {
