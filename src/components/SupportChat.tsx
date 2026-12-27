@@ -347,6 +347,27 @@ export function SupportChat({
         prev.some((m) => m.id === sent.id) ? prev : [...prev, sent]
       );
 
+      // Notify the Digital Wallet support administrator by email.
+      // The message is already saved, so an email failure must not
+      // make the customer think that sending the chat message failed.
+      const { error: notificationError } =
+        await supabase.functions.invoke('send-notification', {
+          body: {
+            type: 'support_message',
+            messageId: sent.id,
+          },
+        });
+
+      if (notificationError) {
+        console.error(
+          'Administrator email notification failed:',
+          notificationError
+        );
+        setError(
+          'Your message was sent, but the support email alert could not be delivered.'
+        );
+      }
+
       setDraft('');
       setFile(null);
 
