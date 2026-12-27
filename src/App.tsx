@@ -92,7 +92,7 @@ function App() {
   if (isLoading) {
     return (
       <main className="loading-shell">
-        <div className="auth-brand">Digital Wallet</div>
+        <div className="auth-brand">Skrill Digital Wallet</div>
         <p>Preparing your secure wallet…</p>
       </main>
     );
