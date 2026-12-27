@@ -1,4 +1,3 @@
-
 import { useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from '@/lib/supabase';
@@ -45,11 +44,9 @@ function App() {
 
       if (error || !data) {
         console.error('profile load failed', error);
-
         setAuthError(
           'We could not load your wallet profile. Please sign in again.'
         );
-
         await supabase.auth.signOut();
         return;
       }
@@ -64,8 +61,8 @@ function App() {
       .getSession()
       .then(({ data }) => loadProfile(data.session));
 
-    const { data: listener } =
-      supabase.auth.onAuthStateChange((event, nextSession) => {
+    const { data: listener } = supabase.auth.onAuthStateChange(
+      (event, nextSession) => {
         if (event === 'PASSWORD_RECOVERY') {
           setIsRecovery(true);
           setSession(null);
@@ -77,7 +74,8 @@ function App() {
 
         setIsRecovery(false);
         void loadProfile(nextSession);
-      });
+      }
+    );
 
     return () => {
       isMounted = false;
@@ -94,15 +92,14 @@ function App() {
   if (isLoading) {
     return (
       <main className="loading-shell">
-        <div className="auth-brand">Skrill Digital Wallet</div>
+        <div className="auth-brand">Digital Wallet</div>
         <p>Preparing your secure wallet…</p>
       </main>
     );
   }
 
   if (session && profile && !isRecovery) {
-    const role =
-      profile.role === 'admin' ? 'admin' : 'customer';
+    const role = profile.role === 'admin' ? 'admin' : 'customer';
 
     return (
       <>
@@ -131,11 +128,8 @@ function App() {
         initialMode={authMode}
         onModeChange={setAuthMode}
       />
-
       {authError && (
-        <div className="auth-error-banner">
-          {authError}
-        </div>
+        <div className="auth-error-banner">{authError}</div>
       )}
     </>
   );
