@@ -1,16 +1,49 @@
 
-const NOTIFICATION_TAG_PREFIX = 'skrilldigital-wallet-support-';
+export const SUPPORT_NOTIFICATION_EVENT =
+  'skrilldigital-wallet:support-notification';
+
+let audioContext: AudioContext | null = null;
+let audioUnlocked = false;
+
+export async function unlockSupportAlerts(): Promise<void> {
+  if (typeof window === 'undefined') return;
+
+  try {
+    if (!audioContext) {
+      audioContext = new AudioContext();
+    }
+
+    if (audioContext.state === 'suspended') {
+      await audioContext.resume();
+    }
+
+    audioUnlocked = audioContext.state === 'running';
+  } catch (error) {
+    console.warn('Could not activate alert sound:', error);
+  }
+}
 
 export async function enableSupportNotifications(): Promise<boolean> {
-  if (typeof window === 'undefined' || !('Notification' in window)) {
+  if (
+    typeof window === 'undefined' ||
+    !('Notification' in window)
+  ) {
     return false;
   }
+
+  await unlockSupportAlerts();
 
   if (Notification.permission === 'granted') return true;
   if (Notification.permission === 'denied') return false;
 
-  const permission = await Notification.requestPermission();
-  return permission === 'granted';
+  try {
+    return (
+      await Notification.requestPermission()
+    ) === 'granted';
+  } catch (error) {
+    console.warn('Notification permission failed:', error);
+    return false;
+  }
 }
 
 export function notifySupportMessage(
@@ -18,14 +51,35 @@ export function notifySupportMessage(
   body: string,
   id: string
 ): void {
-  if (typeof window === 'undefined' || !('Notification' in window)) return;
-  if (Notification.permission !== 'granted') return;
+  if (typeof window === 'undefined') return;
+
+  const messageBody =
+    body || 'You have received a new support message.';
+
+  window.dispatchEvent(
+    new CustomEvent(SUPPORT_NOTIFICATION_EVENT, {
+      detail: {
+        title,
+        body: messageBody,
+        id,
+      },
+    })
+  );
+
+  if (
+    !('Notification' in window) ||
+    Notification.permission !== 'granted'
+  ) {
+    return;
+  }
 
   try {
     const notification = new Notification(title, {
-      body: body || 'You have a new support message.',
-      tag: NOTIFICATION_TAG_PREFIX + id,
+      body: messageBody,
+      tag: `skrilldigital-wallet-support-${id}`,
       icon: '/favicon.ico',
+      requireInteraction: true,
+      silent: false,
     });
 
     notification.onclick = () => {
@@ -33,43 +87,72 @@ export function notifySupportMessage(
       notification.close();
     };
   } catch (error) {
-    console.warn('Could not display support notification:', error);
+    console.warn('Desktop notification failed:', error);
   }
 }
 
 export function playSupportAlert(): void {
-  if (typeof window === 'undefined') return;
+  if (
+    typeof window === 'undefined' ||
+    !audioContext ||
+    !audioUnlocked ||
+    audioContext.state !== 'running'
+  ) {
+    return;
+  }
 
   try {
-    const AudioContextConstructor = window.AudioContext;
-    if (!AudioContextConstructor) return;
+    const frequencies = [880, 1174, 880];
 
-    const context = new AudioContextConstructor();
-    const oscillator = context.createOscillator();
-    const gain = context.createGain();
+    frequencies.forEach((frequency, index) => {
+      const start = audioContext!.currentTime + index * 0.19;
 
-    oscillator.type = 'sine';
-    oscillator.frequency.setValueAtTime(880, context.currentTime);
+      const oscillator = audioContext!.createOscillator();
+      const gain = audioContext!.createGain();
 
-    gain.gain.setValueAtTime(0.0001, context.currentTime);
-    gain.gain.exponentialRampToValueAtTime(
-      0.12,
-      context.currentTime + 0.02
-    );
-    gain.gain.exponentialRampToValueAtTime(
-      0.0001,
-      context.currentTime + 0.22
-    );
+      oscillator.type = 'sine';
+      oscillator.frequency.setValueAtTime(
+        frequency,
+        start
+      );
 
-    oscillator.connect(gain);
-    gain.connect(context.destination);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(
+        0.18,
+        start + 0.02
+      );
+      gain.gain.exponentialRampToValueAtTime(
+        0.0001,
+        start + 0.16
+      );
 
-    oscillator.start();
-    oscillator.stop(context.currentTime + 0.23);
-    oscillator.onended = () => {
-      void context.close();
-    };
+      oscillator.connect(gain);
+      gain.connect(audioContext!.destination);
+
+      oscillator.start(start);
+      oscillator.stop(start + 0.17);
+    });
   } catch (error) {
-    console.warn('Could not play support alert:', error);
+    console.warn('Support alert sound failed:', error);
   }
+}
+
+// Unlock audio on the first permitted user interaction.
+if (typeof window !== 'undefined') {
+  const unlock = () => {
+    void unlockSupportAlerts();
+  };
+
+  window.addEventListener('pointerdown', unlock, {
+    once: true,
+  });
+
+  window.addEventListener('keydown', unlock, {
+    once: true,
+  });
+
+  window.addEventListener('touchstart', unlock, {
+    once: true,
+    passive: true,
+  });
 }
